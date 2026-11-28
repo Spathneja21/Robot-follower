@@ -344,6 +344,10 @@ void PedestrianSFMPlugin::OnUpdate(const common::UpdateInfo &_info) {
 void PedestrianSFMPlugin::MoveProxy() {
   if (!this->proxy)
     return;
+  // Ray sensors cast from their own thread under this mutex. Moving the proxy without
+  // it makes the person vanish from random scans.
+  boost::recursive_mutex::scoped_lock lock(
+      *this->world->Physics()->GetPhysicsUpdateMutex());
   ignition::math::Pose3d pose = this->proxy->WorldPose();
   pose.Pos().X(this->sfmActor.position.getX());
   pose.Pos().Y(this->sfmActor.position.getY());

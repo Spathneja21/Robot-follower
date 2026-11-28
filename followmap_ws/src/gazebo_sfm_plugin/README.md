@@ -15,6 +15,8 @@ Changes to the plugin:
   Boxes are per **model** and axis-aligned: make each wall its own unrotated model.
 - **`<collision_proxy>name</collision_proxy>`** moves the named model with the actor.
   Actors have no physics, so this is what makes the person visible to a `ray` LiDAR.
+  The move holds Gazebo's physics mutex. Without it, the LiDAR thread sometimes missed
+  the person completely (up to about 10% of scans).
 - **`<start_delay>seconds</start_delay>`** (sim time) holds the actor at its start pose.
 - **`Reset()`** restores the start position and clears the goals instead of appending
   them again.

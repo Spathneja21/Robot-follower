@@ -30,7 +30,8 @@ class Check(Node):
     def __init__(self):
         super().__init__('check_sim', parameter_overrides=[
             Parameter('use_sim_time', Parameter.Type.BOOL, True)])
-        self.last, self.stamps, self.blobs = {}, {}, []
+        self.last, self.stamps = {}, {}
+        self.scans, self.poses = [], {'/ground_truth/robot': [], '/ground_truth/person': []}
         for topic, kind in {'/odom': Odometry, '/ground_truth/robot': Odometry,
                             '/ground_truth/person': Odometry, '/scan': LaserScan,
                             '/camera/image_raw': Image,
@@ -48,23 +49,37 @@ class Check(Node):
 
     def receive(self, topic, msg):
         self.last[topic] = msg
-        self.stamps.setdefault(topic, []).append(
-            msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
-        if topic == '/scan' and {'/ground_truth/robot', '/ground_truth/person'} <= set(self.last):
-            self.compare_blob(msg)
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        self.stamps.setdefault(topic, []).append(stamp)
+        if topic == '/scan':
+            self.scans.append((stamp, msg))
+        elif topic in self.poses:
+            p = msg.pose.pose
+            self.poses[topic].append((stamp, p.position.x, p.position.y, yaw_of(p.orientation)))
 
-    def compare_blob(self, scan):
-        """Record (person x, measured range - expected range) at the person's bearing."""
-        robot = self.last['/ground_truth/robot'].pose.pose
-        person = self.last['/ground_truth/person'].pose.pose.position
-        yaw = yaw_of(robot.orientation)
-        dx = person.x - (robot.position.x + LIDAR_X * math.cos(yaw))
-        dy = person.y - (robot.position.y + LIDAR_X * math.sin(yaw))
-        bearing = math.remainder(math.atan2(dy, dx) - yaw, 2 * math.pi)
-        i = round((bearing - scan.angle_min) / scan.angle_increment)
-        if 1 <= i < len(scan.ranges) - 1:
-            measured = float(np.median(scan.ranges[i - 1:i + 2]))
-            self.blobs.append((person.x, measured - (math.hypot(dx, dy) - PERSON_RADIUS)))
+    def blob_errors(self, since):
+        """Per scan: (person x, measured - expected range at the person's bearing).
+
+        Poses are interpolated to each scan's stamp. Pairing by arrival order instead
+        would report transport delay as position error (0.8 m/s * 0.15 s = 0.12 m).
+        """
+        robot, person = (np.array(self.poses[t]).T
+                         for t in ('/ground_truth/robot', '/ground_truth/person'))
+        result = []
+        for t, scan in self.scans:
+            if not max(since, robot[0][0], person[0][0]) <= t <= min(robot[0][-1], person[0][-1]):
+                continue
+            rx, ry = (np.interp(t, robot[0], robot[k]) for k in (1, 2))
+            yaw = np.interp(t, robot[0], np.unwrap(robot[3]))
+            px, py = (np.interp(t, person[0], person[k]) for k in (1, 2))
+            dx = px - (rx + LIDAR_X * math.cos(yaw))
+            dy = py - (ry + LIDAR_X * math.sin(yaw))
+            bearing = math.remainder(math.atan2(dy, dx) - yaw, 2 * math.pi)
+            i = round((bearing - scan.angle_min) / scan.angle_increment)
+            if 1 <= i < len(scan.ranges) - 1:
+                measured = float(np.median(scan.ranges[i - 1:i + 2]))
+                result.append((px, measured - (math.hypot(dx, dy) - PERSON_RADIUS)))
+        return result
 
     def spin_for(self, seconds, command=None):
         end = self.now() + seconds
@@ -109,13 +124,14 @@ def main():
         report(False, 'started too late to check depth: relaunch and run this within 15 s')
 
     # Long enough to see the person standing, then walking away down the first leg
-    node.blobs.clear()
-    node.spin_for(max(0.0, 15.0 - node.now()) + 5.0)
-    xs, errors = np.array(node.blobs).T
+    since = node.now()
+    node.spin_for(max(0.0, 15.0 - since) + 5.0)
+    xs, errors = np.array(node.blob_errors(since)).T
     travelled = xs.max() - xs.min()
     hits = np.mean(np.abs(errors) < SCAN_TOLERANCE)
     report(travelled > 1.0, f'the person walks ({travelled:.2f} m along x)')
-    report(hits > 0.95, f'the person is in /scan where ground truth says: {hits:.0%} of '
+    # Every scan: a few percent of misses here once hid a race that made the person vanish
+    report(hits == 1.0, f'the person is in /scan where ground truth says: {hits:.0%} of '
                         f'{len(errors)} scans within {SCAN_TOLERANCE} m, '
                         f'median error {np.median(errors) * 100:+.1f} cm')
 
