@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>followmap_description</name>
+  <version>0.1.0</version>
+  <description>Diff-drive robot with a 2D LiDAR and an RGB-D camera</description>
+  <maintainer email="todo@example.com">FollowMap</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>gazebo_plugins</exec_depend>
+  <exec_depend>gazebo_ros2_control</exec_depend>
+  <exec_depend>diff_drive_controller</exec_depend>
+  <exec_depend>joint_state_broadcaster</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

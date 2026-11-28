@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.8)
+project(followmap_gazebo)
+find_package(ament_cmake REQUIRED)
+install(DIRECTORY worlds maps config DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/export_ground_truth.py scripts/check_sim.py
+        DESTINATION lib/${PROJECT_NAME})
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(worlds test/test_worlds.py)
+endif()
+ament_package()

@@ -1,0 +1,190 @@
+<?xml version="1.0"?>
+<robot name="followmap_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="base_l" value="0.50"/>
+  <xacro:property name="base_w" value="0.34"/>
+  <xacro:property name="base_h" value="0.14"/>
+  <xacro:property name="base_z" value="0.15"/>       <!-- body centre above the floor -->
+  <!-- wheel_r and wheel_sep must match config/controllers.yaml -->
+  <xacro:property name="wheel_r" value="0.08"/>
+  <xacro:property name="wheel_w" value="0.04"/>
+  <xacro:property name="wheel_sep" value="0.40"/>
+  <xacro:property name="caster_r" value="0.04"/>
+  <xacro:property name="mast_h" value="0.78"/>
+
+  <material name="dark"><color rgba="0.15 0.15 0.18 1"/></material>
+  <material name="blue"><color rgba="0.15 0.35 0.75 1"/></material>
+
+  <xacro:macro name="box_inertial" params="m x y z">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia ixx="${m*(y*y+z*z)/12}" iyy="${m*(x*x+z*z)/12}" izz="${m*(x*x+y*y)/12}"
+               ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="solid" params="material *geometry">
+    <visual><xacro:insert_block name="geometry"/><material name="${material}"/></visual>
+    <collision><xacro:insert_block name="geometry"/></collision>
+  </xacro:macro>
+
+  <xacro:macro name="fixed" params="parent child xyz rpy:='0 0 0'">
+    <joint name="${child}_joint" type="fixed">
+      <parent link="${parent}"/><child link="${child}"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ===== Body ===== -->
+  <link name="base_footprint"/>
+  <xacro:fixed parent="base_footprint" child="base_link" xyz="0 0 ${base_z}"/>
+  <link name="base_link">
+    <xacro:solid material="blue">
+      <geometry><box size="${base_l} ${base_w} ${base_h}"/></geometry>
+    </xacro:solid>
+    <xacro:box_inertial m="12.0" x="${base_l}" y="${base_w}" z="${base_h}"/>
+  </link>
+
+  <xacro:macro name="wheel" params="side sign">
+    <link name="${side}_wheel">
+      <xacro:solid material="dark">
+        <geometry><cylinder radius="${wheel_r}" length="${wheel_w}"/></geometry>
+      </xacro:solid>
+      <inertial>
+        <mass value="0.8"/>
+        <inertia ixx="${0.8*(3*wheel_r*wheel_r+wheel_w*wheel_w)/12}"
+                 iyy="${0.8*(3*wheel_r*wheel_r+wheel_w*wheel_w)/12}"
+                 izz="${0.8*wheel_r*wheel_r/2}" ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+    </link>
+    <joint name="${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/><child link="${side}_wheel"/>
+      <origin xyz="0 ${sign*wheel_sep/2} ${wheel_r-base_z}" rpy="${-pi/2} 0 0"/>
+      <axis xyz="0 0 1"/>
+    </joint>
+    <gazebo reference="${side}_wheel">
+      <mu1>1.0</mu1><mu2>1.0</mu2><kp>1e6</kp><kd>100</kd><minDepth>0.001</minDepth>
+    </gazebo>
+  </xacro:macro>
+  <xacro:wheel side="left" sign="1"/>
+  <xacro:wheel side="right" sign="-1"/>
+
+  <xacro:macro name="caster" params="name x">
+    <link name="${name}">
+      <xacro:solid material="dark">
+        <geometry><sphere radius="${caster_r}"/></geometry>
+      </xacro:solid>
+      <xacro:box_inertial m="0.2" x="${2*caster_r}" y="${2*caster_r}" z="${2*caster_r}"/>
+    </link>
+    <xacro:fixed parent="base_link" child="${name}" xyz="${x} 0 ${caster_r-base_z}"/>
+    <gazebo reference="${name}">
+      <mu1>0.0</mu1><mu2>0.0</mu2><kp>1e6</kp><kd>100</kd><minDepth>0.001</minDepth>
+    </gazebo>
+  </xacro:macro>
+  <xacro:caster name="front_caster" x="0.20"/>
+  <xacro:caster name="rear_caster" x="-0.20"/>
+
+  <!-- ===== LiDAR: 10 Hz, 270 deg, scan plane 0.26 m above the floor ===== -->
+  <link name="lidar_link">
+    <xacro:solid material="dark">
+      <geometry><cylinder radius="0.04" length="0.06"/></geometry>
+    </xacro:solid>
+    <xacro:box_inertial m="0.2" x="0.08" y="0.08" z="0.06"/>
+  </link>
+  <xacro:fixed parent="base_link" child="lidar_link" xyz="0.15 0 0.11"/>
+
+  <gazebo reference="lidar_link">
+    <!-- CPU "ray", not gpu_ray: it needs no renderer, and it hits collision shapes,
+         which is how it sees the person's collision proxy. -->
+    <sensor name="lidar" type="ray">
+      <always_on>true</always_on>
+      <update_rate>10</update_rate>
+      <ray>
+        <scan><horizontal>
+          <samples>811</samples><resolution>1</resolution>
+          <min_angle>${-radians(135)}</min_angle><max_angle>${radians(135)}</max_angle>
+        </horizontal></scan>
+        <range><min>0.10</min><max>12.0</max><resolution>0.01</resolution></range>
+        <noise><type>gaussian</type><mean>0</mean><stddev>0.01</stddev></noise>
+      </ray>
+      <plugin name="lidar_plugin" filename="libgazebo_ros_ray_sensor.so">
+        <ros><remapping>~/out:=/scan</remapping></ros>
+        <output_type>sensor_msgs/LaserScan</output_type>
+        <frame_name>lidar_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <!-- ===== RGB-D camera on a mast =====
+       The mast stands in the LiDAR's 90 deg rear blind sector. At 1.0 m up, pitched
+       down 0.1 rad with a 71 deg vertical FOV, the camera sees heights 0.13-1.57 m at
+       1 m, and a whole person at the 1.5 m standoff. -->
+  <link name="mast_link">
+    <xacro:solid material="dark">
+      <geometry><box size="0.03 0.03 ${mast_h}"/></geometry>
+    </xacro:solid>
+    <xacro:box_inertial m="0.3" x="0.03" y="0.03" z="${mast_h}"/>
+  </link>
+  <xacro:fixed parent="base_link" child="mast_link" xyz="-0.10 0 ${base_h/2+mast_h/2}"/>
+
+  <link name="camera_link">
+    <xacro:solid material="dark">
+      <geometry><box size="0.025 0.09 0.025"/></geometry>
+    </xacro:solid>
+    <xacro:box_inertial m="0.1" x="0.025" y="0.09" z="0.025"/>
+  </link>
+  <xacro:fixed parent="base_link" child="camera_link"
+               xyz="-0.07 0 ${base_h/2+mast_h}" rpy="0 0.1 0"/>
+  <link name="camera_optical_frame"/>
+  <xacro:fixed parent="camera_link" child="camera_optical_frame"
+               xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+
+  <gazebo reference="camera_link">
+    <sensor name="camera" type="depth">
+      <always_on>true</always_on>
+      <update_rate>30</update_rate>
+      <camera>
+        <horizontal_fov>${radians(87)}</horizontal_fov>
+        <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+        <clip><near>0.1</near><far>20.0</far></clip>
+      </camera>
+      <!-- /camera/image_raw, /camera/depth/image_raw, /camera/points + camera_info -->
+      <plugin name="camera_plugin" filename="libgazebo_ros_camera.so">
+        <camera_name>camera</camera_name>
+        <frame_name>camera_optical_frame</frame_name>
+        <min_depth>0.2</min_depth>
+        <max_depth>10.0</max_depth>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <!-- ===== Drive ===== -->
+  <ros2_control name="gazebo" type="system">
+    <hardware><plugin>gazebo_ros2_control/GazeboSystem</plugin></hardware>
+    <xacro:macro name="wheel_iface" params="joint">
+      <joint name="${joint}">
+        <command_interface name="velocity"/>
+        <state_interface name="velocity"/>
+        <state_interface name="position"/>
+      </joint>
+    </xacro:macro>
+    <xacro:wheel_iface joint="left_wheel_joint"/>
+    <xacro:wheel_iface joint="right_wheel_joint"/>
+  </ros2_control>
+
+  <gazebo>
+    <plugin name="gazebo_ros2_control" filename="libgazebo_ros2_control.so">
+      <parameters>$(find followmap_description)/config/controllers.yaml</parameters>
+      <ros>
+        <remapping>/diff_drive_controller/cmd_vel_unstamped:=/cmd_vel</remapping>
+        <remapping>/diff_drive_controller/odom:=/odom</remapping>
+      </ros>
+    </plugin>
+    <!-- Evaluation only: never feed this to the robot's own nodes -->
+    <plugin name="robot_ground_truth" filename="libgazebo_ros_p3d.so">
+      <ros><remapping>odom:=/ground_truth/robot</remapping></ros>
+      <body_name>base_footprint</body_name>
+      <frame_name>world</frame_name>
+      <update_rate>50</update_rate>
+    </plugin>
+  </gazebo>
+</robot>

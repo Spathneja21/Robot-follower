@@ -1,0 +1,32 @@
+# colcon output
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Model weights and TensorRT engines (large, and engines are GPU-specific)
+*.pt
+*.onnx
+*.plan
+*.engine
+
+# Rosbags and run output
+*.db3
+*.mcap
+*.bag
+rosbags/
+runs/
+
+# Secrets
+.env
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
